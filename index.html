@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI作文評分系統</title>
+
+<!-- CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2canvas"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+
+<style>
+body{font-family: -apple-system, BlinkMacSystemFont; margin:20px;background:#f5f6fa}
+h2{margin-top:0}
+.card{background:white;padding:15px;border-radius:12px;margin-bottom:15px;box-shadow:0 3px 8px rgba(0,0,0,.08)}
+button{padding:10px 16px;border:none;border-radius:8px;margin:5px;background:#4f46e5;color:white;font-weight:bold}
+select,input{padding:8px;border-radius:6px;border:1px solid #ddd;margin:5px}
+.hidden{display:none}
+textarea{width:100%;height:120px;border-radius:10px;border:1px solid #ddd;padding:10px}
+.student-box{border:1px dashed #aaa;padding:8px;margin:5px;border-radius:8px;background:#fafafa}
+</style>
+</head>
+
+<body>
+
+<h2>🧠 AI作文評分系統</h2>
+
+<div class="card">
+模式：
+<select id="mode">
+<option value="teacher">教師模式</option>
+<option value="student">學生模式</option>
+</select>
+
+教師模式：
+<select id="studentMode">
+<option value="single">單一學生</option>
+<option value="multi">多學生</option>
+</select>
+
+語言：
+<select id="lang">
+<option value="zh">中文</option>
+<option value="en">English</option>
+</select>
+
+年段：
+<select id="grade">
+<option>國小</option>
+<option>國中</option>
+<option>高中</option>
+</select>
+</div>
+
+<div class="card">
+<h3>📷 掃描作文</h3>
+<input type="file" id="ocrImg">
+<button onclick="runOCR()">辨識文字</button>
+</div>
+
+<div class="card">
+<h3>作文內容</h3>
+<textarea id="essay"></textarea>
+</div>
+
+<div class="card" id="studentsCard">
+<h3>👥 學生管理</h3>
+<button onclick="addStudent()">新增學生</button>
+<div id="students"></div>
+</div>
+
+<div class="card">
+<h3>📊 評分項目</h3>
+<div id="criteria"></div>
+<button onclick="addCriteria()">新增項目</button>
+</div>
+
+<div class="card">
+<button onclick="aiScore()">🤖 AI評分</button>
+<button onclick="saveRecord()">💾 儲存資料</button>
+<button onclick="exportPDF()">📄 匯出PDF</button>
+<button onclick="exportExcel()">📊 匯出Excel</button>
+</div>
+
+<div class="card">
+<canvas id="radarChart"></canvas>
+</div>
+
+<div class="card">
+<canvas id="lineChart"></canvas>
+</div>
+
+<div class="card">
+<h3>📋 AI診斷報告</h3>
+<div id="report"></div>
+</div>
+
+<script>
+let criteria=[{name:"內容",score:8,weight:1},
+{name:"結構",score:8,weight:1},
+{name:"文法",score:8,weight:1},
+{name:"創意",score:8,weight:1},
+{name:"字詞",score:8,weight:1}];
+
+let history=[];
+let students=[];
+let radarChart,lineChart;
+
+function renderCriteria(){
+let div=document.getElementById("criteria");
+div.innerHTML="";
+criteria.forEach((c,i)=>{
+div.innerHTML+=`
+<div>
+<input value="${c.name}" onchange="criteria[${i}].name=this.value">
+<input type="range" min="0" max="10" value="${c.score}" 
+oninput="criteria[${i}].score=this.value;updateRadar()">
+權重<input type="number" value="${c.weight}" 
+onchange="criteria[${i}].weight=this.value">
+<button onclick="criteria.splice(${i},1);renderCriteria()">刪</button>
+</div>`;
+});
+updateRadar();
+}
+
+function addCriteria(){
+criteria.push({name:"新項目",score:8,weight:1});
+renderCriteria();
+}
+
+function addStudent(){
+let name=prompt("學生姓名");
+if(!name)return;
+students.push(name);
+renderStudents();
+}
+
+function renderStudents(){
+let box=document.getElementById("students");
+box.innerHTML="";
+students.forEach(n=>{
+box.innerHTML+=`<div class="student-box">${n}</div>`;
+});
+}
+
+function aiScore(){
+let text=document.getElementById("essay").value;
+if(!text){alert("請先輸入作文");return;}
+criteria.forEach(c=>{
+c.score=Math.min(10, Math.max(3, Math.floor(text.length/50)));
+});
+renderCriteria();
+generateReport();
+}
+
+function generateReport(){
+let avg=criteria.reduce((a,b)=>a+parseInt(b.score),0)/criteria.length;
+let grade=document.getElementById("grade").value;
+let lang=document.getElementById("lang").value;
+
+let report="";
+if(grade==="國小") report="表現良好，多加練習句型。";
+if(grade==="國中") report="內容完整，可強化論述深度。";
+if(grade==="高中") report="論證架構尚可，建議提升批判與精準度。";
+
+if(lang==="en") report="Good structure. Improve vocabulary and argument depth.";
+
+document.getElementById("report").innerText=
+`平均分：${avg.toFixed(1)}\n${report}`;
+}
+
+function saveRecord(){
+let avg=criteria.reduce((a,b)=>a+parseInt(b.score),0)/criteria.length;
+history.push(avg);
+updateLine();
+}
+
+function updateRadar(){
+let ctx=document.getElementById("radarChart");
+if(radarChart)radarChart.destroy();
+radarChart=new Chart(ctx,{
+type:'radar',
+data:{labels:criteria.map(c=>c.name),
+datasets:[{data:criteria.map(c=>c.score)}]}
+});
+}
+
+function updateLine(){
+let ctx=document.getElementById("lineChart");
+if(lineChart)lineChart.destroy();
+lineChart=new Chart(ctx,{
+type:'line',
+data:{labels:history.map((_,i)=>"第"+(i+1)+"次"),
+datasets:[{data:history}]}
+});
+}
+
+async function runOCR(){
+let file=document.getElementById("ocrImg").files[0];
+if(!file)return;
+let {data:{text}}=await Tesseract.recognize(file,'chi_tra+eng');
+document.getElementById("essay").value=text;
+}
+
+function exportPDF(){
+html2canvas(document.body).then(canvas=>{
+const img=canvas.toDataURL("image/png");
+const pdf=new jspdf.jsPDF();
+pdf.addImage(img,'PNG',0,0,210,297);
+pdf.save("report.pdf");
+});
+}
+
+function exportExcel(){
+let ws=XLSX.utils.json_to_sheet(criteria);
+let wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,ws,"scores");
+XLSX.writeFile(wb,"scores.xlsx");
+}
+
+renderCriteria();
+</script>
+
+</body>
+</html>
